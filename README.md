@@ -78,7 +78,7 @@ flowchart LR
 
 **Quy trình thực hiện** (chi tiết trong `notebooks/Customer_Churn.ipynb`):
 
-1. **EDA** – phân tích đơn biến / đa biến, kiểm định thống kê, kiểm tra ngoại lai.
+1. **EDA** – phân tích đơn biến / đa biến, kiểm tra ngoại lai; EDA bằng SQL (DuckDB: CTE, window function, xếp hạng phân khúc theo lift); kiểm định thống kê (Mann-Whitney U, chi-square, kiểm định hai tỷ lệ) kèm effect size và hiệu chỉnh Holm.
 2. **Feature engineering** – 4 phiên bản dữ liệu × 2 bộ chuẩn hóa = **8 phiên bản**:
    - *Dummies*: one-hot cho biến phân loại
    - *Catcode*: mã hóa nhãn (label encoding) cho biến phân loại
@@ -291,6 +291,35 @@ baseline = contrib[0, -1]                                    # cột cuối = gi
 
 Với mỗi khách: `baseline + tổng shap_values` = log-odds; áp hàm sigmoid ra đúng `churn_probability` mà API trả về. Để vẽ lại biểu đồ, dùng thư viện `shap` (`shap.plots.beeswarm`, `shap.plots.waterfall`) trên các giá trị này.
 
+### 6.5 Kiểm định thống kê và phân khúc rủi ro (EDA bằng SQL)
+
+Với n = 15.000, gần như mọi khác biệt đều "có ý nghĩa thống kê", nên bảng dưới đây xếp theo **effect size** (độ lớn của khác biệt) thay vì p-value. p-value đã hiệu chỉnh Holm vì chạy 10 phép kiểm định cùng lúc.
+
+| Đặc trưng | Phép kiểm định | Effect size | Mức |
+|---|---|---|---|
+| Age | Mann-Whitney U | r = 0,67 | lớn |
+| NumOfProducts | Chi-square | V = 0,48 | trung bình |
+| Geography | Chi-square | V = 0,25 | nhỏ |
+| IsActiveMember | Chi-square | V = 0,21 | nhỏ |
+| Balance | Mann-Whitney U | r = 0,19 | nhỏ |
+| Gender | Chi-square | V = 0,18 | nhỏ |
+| CreditScore, EstimatedSalary, HasCrCard | Mann-Whitney U / Chi-square | \|effect\| < 0,1 | không đáng kể (dù p Holm < 0,05) |
+| Tenure | Mann-Whitney U | p Holm = 0,076 | không có ý nghĩa thống kê |
+
+- Thứ tự effect size khớp với SHAP: Age và NumOfProducts đứng đầu, rồi IsActiveMember, Gender, Geography. CreditScore, EstimatedSalary và HasCrCard có ý nghĩa thống kê chỉ vì cỡ mẫu lớn, ảnh hưởng thực tế gần như bằng 0.
+- Khách không hoạt động churn 28,7 % so với 12,1 % của khách hoạt động: chênh **16,6 điểm phần trăm** (khoảng tin cậy 95 %: 15,3 đến 17,8). Đây là chênh lệch thô trên dữ liệu quan sát, chưa loại trừ ảnh hưởng của tuổi và số sản phẩm, nên **chưa phải quan hệ nhân quả**; muốn biết hiệu quả của việc kích hoạt lại khách cần A/B test.
+
+**Phân khúc rủi ro cao nhất (SQL, chỉ xét phân khúc ≥ 200 khách; mức nền 20,4 %):**
+
+| Phân khúc | Số khách | Tỉ lệ churn | Lift |
+|---|---|---|---|
+| Germany, không hoạt động, từ 40 tuổi | 801 | 79,9 % | 3,9× |
+| Germany, hoạt động, từ 40 tuổi | 495 | 53,9 % | 2,6× |
+| France, không hoạt động, từ 40 tuổi | 1.531 | 51,5 % | 2,5× |
+| Spain, không hoạt động, từ 40 tuổi | 590 | 50,5 % | 2,5× |
+
+Khách từ 40 tuổi chiếm khoảng 35 % tệp khách nhưng khoảng 79 % số khách rời đi. Trong nhóm này, khách hoạt động rời đi ít hơn rõ rệt ở cả ba nước. Nữ ở Germany là nhóm theo giới × quốc gia có tỉ lệ churn cao nhất (52,4 %). Tất cả đều là liên hệ, không phải nhân quả.
+
 <a id="vi-7"></a>
 
 ## 7. Kết luận
@@ -403,10 +432,11 @@ docker run -p 8000:7860 churn-api          # mở http://127.0.0.1:8000
 │   ├── shap_beeswarm.png       # SHAP toàn cục
 │   └── shap_waterfall.png      # SHAP cho một khách hàng
 ├── Dockerfile
-└── requirements.txt
+├── requirements.txt
+└── requirements-dev.txt    # thư viện cho notebook (EDA/thống kê)
 ```
 
-**Công nghệ:** Python · pandas · scikit-learn · LightGBM · FastAPI · Uvicorn · Docker (phân tích SHAP: `shap`, `matplotlib`)
+**Công nghệ:** Python · pandas · scikit-learn · LightGBM · FastAPI · Uvicorn · Docker · DuckDB (SQL) · SciPy · statsmodels (phân tích SHAP: `shap`, `matplotlib`)
 
 ---
 
@@ -480,7 +510,7 @@ flowchart LR
 
 **Workflow** (details in `notebooks/Customer_Churn.ipynb`):
 
-1. **EDA** – univariate / multivariate analysis, statistical tests, outlier check.
+1. **EDA** – univariate / multivariate analysis, outlier check; SQL-based EDA (DuckDB: CTEs, window functions, segment ranking by lift); statistical tests (Mann-Whitney U, chi-square, two-proportion z-test) with effect sizes and Holm correction.
 2. **Feature engineering** – 4 data versions × 2 scalers = **8 versions**:
    - *Dummies*: one-hot encoding of categorical variables
    - *Catcode*: label encoding of categorical variables
@@ -693,6 +723,35 @@ baseline = contrib[0, -1]                                    # last column = bas
 
 For each customer, `baseline + sum(shap_values)` is the log-odds; applying the sigmoid gives exactly the `churn_probability` returned by the API. To redraw the charts, use the `shap` library (`shap.plots.beeswarm`, `shap.plots.waterfall`) on these values.
 
+### 6.5 Statistical tests and risk segments (SQL-based EDA)
+
+With n = 15,000 almost every difference is "statistically significant", so the table below ranks features by **effect size** rather than p-value. P-values are Holm-adjusted because 10 tests were run together.
+
+| Feature | Test | Effect size | Magnitude |
+|---|---|---|---|
+| Age | Mann-Whitney U | r = 0.67 | large |
+| NumOfProducts | Chi-square | V = 0.48 | medium |
+| Geography | Chi-square | V = 0.25 | small |
+| IsActiveMember | Chi-square | V = 0.21 | small |
+| Balance | Mann-Whitney U | r = 0.19 | small |
+| Gender | Chi-square | V = 0.18 | small |
+| CreditScore, EstimatedSalary, HasCrCard | Mann-Whitney U / Chi-square | \|effect\| < 0.1 | negligible (even though Holm p < 0.05) |
+| Tenure | Mann-Whitney U | Holm p = 0.076 | not significant |
+
+- The effect-size ranking matches SHAP: Age and NumOfProducts on top, then IsActiveMember, Gender, Geography. CreditScore, EstimatedSalary and HasCrCard are significant only because of the large sample; their practical effect is close to zero.
+- Inactive customers churn at 28.7 % vs 12.1 % for active ones: a difference of **16.6 percentage points** (95 % CI 15.3 to 17.8). This is a crude observational difference that does not control for age or number of products, so it is **not a causal effect**; measuring the benefit of reactivating customers would need an A/B test.
+
+**Highest-risk segments (SQL, segments with ≥ 200 customers only; baseline 20.4 %):**
+
+| Segment | Customers | Churn rate | Lift |
+|---|---|---|---|
+| Germany, inactive, age 40+ | 801 | 79.9 % | 3.9× |
+| Germany, active, age 40+ | 495 | 53.9 % | 2.6× |
+| France, inactive, age 40+ | 1,531 | 51.5 % | 2.5× |
+| Spain, inactive, age 40+ | 590 | 50.5 % | 2.5× |
+
+Customers aged 40+ are about 35 % of the base but about 79 % of churners. Within this group, active customers leave clearly less often in all three countries. Women in Germany are the highest-churn gender × country group (52.4 %). All of these are associations, not causes.
+
 <a id="en-7"></a>
 
 ## 7. Conclusion
@@ -802,9 +861,10 @@ docker run -p 8000:7860 churn-api          # open http://127.0.0.1:8000
 │   ├── shap_beeswarm.png       # global SHAP
 │   └── shap_waterfall.png      # SHAP for one customer
 ├── Dockerfile
-└── requirements.txt
+├── requirements.txt
+└── requirements-dev.txt    # notebook dependencies (EDA/stats)
 ```
 
-**Tech stack:** Python · pandas · scikit-learn · LightGBM · FastAPI · Uvicorn · Docker (SHAP analysis: `shap`, `matplotlib`)
+**Tech stack:** Python · pandas · scikit-learn · LightGBM · FastAPI · Uvicorn · Docker · DuckDB (SQL) · SciPy · statsmodels (SHAP analysis: `shap`, `matplotlib`)
 
 ---
